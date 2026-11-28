@@ -8,6 +8,11 @@
       "description": "numba (via librosa) declares numpy<2.5, so a numpy 2.5 bump resolves to an ancient numba and fails to build. Re-enable once numba lifts the cap.",
       "matchPackageNames": ["numpy"],
       "enabled": false
+    },
+    {
+      "description": "onnxruntime (required by faster-whisper) ships no cp315 wheels yet, so Python 3.15 cannot install the deps. Lift once onnxruntime publishes 3.15 wheels.",
+      "matchPackageNames": ["python"],
+      "allowedVersions": "<3.15"
     }
   ]
 }
