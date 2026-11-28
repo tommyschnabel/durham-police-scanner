@@ -33,7 +33,13 @@ jobs:
           # GitHub's runners, where buildkit would fail to start.
           # The test is negated because '' is falsy in a GitHub expression, so
           # the empty branch has to be the last one.
-          driver-opts: ${{ github.server_url != 'https://github.com' && 'network=tommy_default' || '' }}
+          # The CPU quota (2 CPUs) caps buildkit on the shared self-hosted box;
+          # it runs outside the job container, so the runner's --cpus does not
+          # reach it. Blank lines from the hosted-runner branch are dropped.
+          driver-opts: |
+            ${{ github.server_url != 'https://github.com' && 'network=tommy_default' || '' }}
+            ${{ github.server_url != 'https://github.com' && 'cpu-quota=200000' || '' }}
+            ${{ github.server_url != 'https://github.com' && 'cpu-period=100000' || '' }}
 
       # Self-hosted runners have no GHCR credentials, so they build only.
       - name: Log in to GitHub Container Registry (GHCR)
