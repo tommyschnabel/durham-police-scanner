@@ -1,10 +1,13 @@
 """
 Prompt for the transcript summarizer.
 
-Tuned against Nanbeige 4.2 3B with thinking disabled. Small models copy facts
-out of examples placed in the system prompt into unrelated summaries, so the
-examples are sent as earlier chat turns and the real transcript is fenced in
-<transcript> tags.
+Tuned against Nanbeige 4.2 3B and Qwen3.5 9B with thinking disabled. Small
+models copy facts out of examples placed in the system prompt into unrelated
+summaries, so the examples are sent as earlier chat turns and the real
+transcript is fenced in <transcript> tags. Both still do it now and then (a
+transcript naming Fayetteville Street pulls in the example's "1200 Fayetteville
+Street"), which is what the draft-and-merge mode (SUMMARY_DRAFTS) is for: such
+inventions rarely repeat across independent drafts, so the merge drops them.
 """
 
 # Durham PD / County 10-codes and signals, condensed from the RadioReference
@@ -91,6 +94,27 @@ def build_messages(transcript_text: str) -> list:
         messages.append({"role": "assistant", "content": summary})
     messages.append({"role": "user", "content": wrap_transcript(transcript_text)})
     return messages
+
+
+MERGE_SYSTEM_PROMPT = (
+    'You merge independent draft summaries of the same police scanner transcript into one '
+    'final summary. Keep only facts (incidents, addresses, units, descriptions) that appear '
+    'in at least two of the drafts and are supported by the transcript; silently drop '
+    'anything that appears in only one draft or is not in the transcript. Do not add '
+    'anything new. Write 2-4 sentences, one paragraph, present tense, in the same style as '
+    'the drafts. Output only the summary. Never mention the drafts, what they agree on, '
+    'what was dropped, or what is unclear or garbled.'
+)
+
+
+def build_merge_messages(transcript_text: str, drafts: list) -> list:
+    """Chat messages asking the model to merge drafts of one summary."""
+    parts = [wrap_transcript(transcript_text)]
+    parts += [f"<draft {i}>\n{d}\n</draft {i}>" for i, d in enumerate(drafts, 1)]
+    return [
+        {"role": "system", "content": MERGE_SYSTEM_PROMPT},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
 
 
 def wrap_transcript(text: str) -> str:

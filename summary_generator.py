@@ -13,7 +13,7 @@ from typing import List, Optional
 
 import requests
 
-from summary_prompt import build_messages
+from summary_prompt import build_merge_messages, build_messages
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,7 @@ _LEAD_IN = re.compile(
 )
 _FILLER = re.compile(
     r'^(no |there (are|is) no |the transcript|this transcript|details remain|it is unclear)'
+    r'|\bdrafts?\b|\bgarbled\b'
     r'|(not |no )(explicitly )?(mentioned|stated|detailed|evident|described|specified|noted|identified|reported)',
     re.I,
 )
@@ -63,6 +64,7 @@ class SummaryGenerator:
         api_key: Optional[str] = None,
         model: Optional[str] = None,
         disable_thinking: Optional[bool] = None,
+        drafts: Optional[int] = None,
         summary_interval_minutes: int = 5,
         window_minutes: int = 5,
     ):
@@ -76,6 +78,11 @@ class SummaryGenerator:
             model: Model name to request (defaults to LLM_MODEL, then DEFAULT_MODEL)
             disable_thinking: Send llama.cpp's enable_thinking=false template
                 kwarg (defaults to LLM_DISABLE_THINKING, on unless "false")
+            drafts: Independent drafts per summary (defaults to SUMMARY_DRAFTS,
+                then 1). Above 1, the drafts are merged by one more call that
+                keeps only what at least two of them agree on, which drops
+                one-off inventions such as details copied from the prompt's
+                examples.
             summary_interval_minutes: How often to generate summaries (minutes)
             window_minutes: How much transcript history to include in summary (minutes)
         """
@@ -85,6 +92,9 @@ class SummaryGenerator:
         if disable_thinking is None:
             disable_thinking = os.environ.get('LLM_DISABLE_THINKING', 'true').lower() != 'false'
         self.disable_thinking = disable_thinking
+        if drafts is None:
+            drafts = int(os.environ.get('SUMMARY_DRAFTS') or 1)
+        self.drafts = max(1, drafts)
         self.summary_interval = timedelta(minutes=summary_interval_minutes)
         self.window = timedelta(minutes=window_minutes)
 
@@ -97,7 +107,7 @@ class SummaryGenerator:
 
         logger.info(
             f"Summary generator initialized: base_url={self.base_url}, model={self.model}, "
-            f"interval={summary_interval_minutes}min, window={window_minutes}min"
+            f"drafts={self.drafts}, interval={summary_interval_minutes}min, window={window_minutes}min"
         )
 
     def is_enabled(self) -> bool:
@@ -214,8 +224,42 @@ class SummaryGenerator:
                     lines.append(text)
         return '\n'.join(lines)
 
+    # Single summaries run cool to stay literal; drafts run warmer so that a
+    # one-off invention is unlikely to repeat across them and the merge can
+    # tell it apart from what the transcript actually says.
+    SINGLE_TEMPERATURE = 0.3
+    DRAFT_TEMPERATURE = 0.7
+    MERGE_TEMPERATURE = 0.2
+
     def _call_llm(self, transcript_text: str) -> Optional[str]:
-        """Call the chat completions endpoint (synchronous, runs in thread pool)."""
+        """Summarize one transcript (synchronous, runs in thread pool)."""
+        if self.drafts > 1:
+            summary = self._summarize_with_drafts(transcript_text)
+        else:
+            summary = self._chat(build_messages(transcript_text), self.SINGLE_TEMPERATURE)
+        if summary:
+            logger.info(f"Generated summary: {summary[:100]}...")
+        return summary
+
+    def _summarize_with_drafts(self, transcript_text: str) -> Optional[str]:
+        """Write several drafts, then merge them into one summary."""
+        messages = build_messages(transcript_text)
+        drafts = [
+            d for d in (
+                self._chat(messages, self.DRAFT_TEMPERATURE) for _ in range(self.drafts)
+            ) if d
+        ]
+        if len(drafts) < 2:
+            return drafts[0] if drafts else None
+        merged = self._chat(
+            build_merge_messages(transcript_text, drafts), self.MERGE_TEMPERATURE
+        )
+        if not merged:
+            logger.warning("Draft merge failed, using the first draft")
+        return merged or drafts[0]
+
+    def _chat(self, messages: list, temperature: float) -> Optional[str]:
+        """One chat completion, reduced to a clean summary paragraph."""
         url = f"{self.base_url}/chat/completions"
 
         headers = {"Content-Type": "application/json"}
@@ -224,8 +268,8 @@ class SummaryGenerator:
 
         payload = {
             "model": self.model,
-            "messages": build_messages(transcript_text),
-            "temperature": 0.3,
+            "messages": messages,
+            "temperature": temperature,
             "max_tokens": 450,
         }
         if self.disable_thinking:
@@ -272,7 +316,6 @@ class SummaryGenerator:
                 message = data["choices"][0].get("message") or {}
                 summary = clean_summary(message.get("content"))
                 if summary:
-                    logger.info(f"Generated summary: {summary[:100]}...")
                     return summary
                 logger.warning("Empty summary received from API")
                 return None

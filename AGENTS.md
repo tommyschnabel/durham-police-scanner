@@ -117,6 +117,7 @@ All configuration uses environment variables with sensible defaults. **No `.env`
 | `LLM_MODEL` | `nanbeige-4.2-3b` | Model name sent with each request |
 | `LLM_API_KEY` | *(none)* | Bearer token, only if the server requires one |
 | `LLM_DISABLE_THINKING` | `true` | Send llama.cpp's `chat_template_kwargs: {enable_thinking: false}`. Set `false` for servers that reject unknown fields |
+| `SUMMARY_DRAFTS` | `1` | Drafts per summary. Above 1, the drafts (temperature 0.7) are merged by one more call that keeps only what at least two agree on; drops one-off inventions such as details copied from the prompt's examples. Costs N+1 calls (~7s at 4 on Qwen3.5 9B vs ~1.5s for 1) |
 | `SUMMARY_INTERVAL_MINUTES` | `5` | How often to generate summaries |
 | `SUMMARY_WINDOW_MINUTES` | `5` | How much transcript history to summarize per summary |
 

@@ -49,7 +49,7 @@ def gen():
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    for var in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_DISABLE_THINKING"):
+    for var in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_DISABLE_THINKING", "SUMMARY_DRAFTS"):
         monkeypatch.delenv(var, raising=False)
 
 
@@ -241,6 +241,81 @@ class TestGenerateSummary:
         assert await gen.generate_summary() is None
 
 
+class TestDrafts:
+    @staticmethod
+    def scripted_post(replies, calls):
+        """requests.post stand-in returning `replies` in order, recording payloads."""
+        replies = iter(replies)
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            calls.append(json)
+            reply = next(replies)
+            if isinstance(reply, Exception):
+                raise reply
+            return chat_response(content=reply)
+
+        return fake_post
+
+    def test_defaults_to_one_draft(self, gen):
+        assert gen.drafts == 1
+
+    def test_draft_count_comes_from_the_environment(self, monkeypatch):
+        monkeypatch.setenv("SUMMARY_DRAFTS", "4")
+        assert SummaryGenerator(base_url="http://llm/v1").drafts == 4
+
+    def test_draft_count_is_at_least_one(self):
+        assert SummaryGenerator(base_url="http://llm/v1", drafts=0).drafts == 1
+
+    def test_single_mode_makes_one_cool_call(self, gen, monkeypatch):
+        calls = []
+        monkeypatch.setattr(requests, "post", self.scripted_post(["Only."], calls))
+        assert gen._call_llm("transcript") == "Only."
+        assert [c["temperature"] for c in calls] == [0.3]
+
+    def test_drafts_are_merged_by_one_more_call(self, monkeypatch):
+        calls = []
+        replies = ["Draft one.", "Draft two.", "Draft three.", "Draft four.", "Merged."]
+        monkeypatch.setattr(requests, "post", self.scripted_post(replies, calls))
+        gen = SummaryGenerator(base_url="http://llm/v1", drafts=4)
+
+        assert gen._call_llm("radio traffic") == "Merged."
+        assert [c["temperature"] for c in calls] == [0.7, 0.7, 0.7, 0.7, 0.2]
+        merge = calls[-1]["messages"]
+        assert merge[0]["role"] == "system"
+        assert "<transcript>\nradio traffic\n</transcript>" in merge[1]["content"]
+        for i, text in enumerate(replies[:4], 1):
+            assert f"<draft {i}>\n{text}\n</draft {i}>" in merge[1]["content"]
+
+    def test_failed_drafts_are_left_out_of_the_merge(self, monkeypatch, no_sleep):
+        calls = []
+        replies = ["Draft one."] + [requests.ConnectionError("down")] * 4 + ["Draft three.", "Merged."]
+        monkeypatch.setattr(requests, "post", self.scripted_post(replies, calls))
+        gen = SummaryGenerator(base_url="http://llm/v1", drafts=3)
+
+        assert gen._call_llm("t") == "Merged."
+        merge = calls[-1]["messages"][1]["content"]
+        assert "<draft 1>\nDraft one." in merge and "<draft 2>\nDraft three." in merge
+        assert "<draft 3>" not in merge
+
+    def test_a_lone_surviving_draft_is_used_without_a_merge(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(requests, "post", self.scripted_post(["", "Draft two.", ""], calls))
+        gen = SummaryGenerator(base_url="http://llm/v1", drafts=3)
+
+        assert gen._call_llm("t") == "Draft two."
+        assert len(calls) == 3
+
+    def test_no_drafts_means_no_summary(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(requests, "post", self.scripted_post(["", ""], calls))
+        assert SummaryGenerator(base_url="http://llm/v1", drafts=2)._call_llm("t") is None
+
+    def test_a_failed_merge_falls_back_to_the_first_draft(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(requests, "post", self.scripted_post(["Draft one.", "Draft two.", ""], calls))
+        assert SummaryGenerator(base_url="http://llm/v1", drafts=2)._call_llm("t") == "Draft one."
+
+
 class TestCleanSummary:
     def test_plain_summary_is_untouched(self):
         assert clean_summary("Medic 31 responds to 540 Main Street.") == "Medic 31 responds to 540 Main Street."
@@ -261,6 +336,14 @@ class TestCleanSummary:
 
     def test_keeps_the_first_sentence_if_everything_looks_like_filler(self):
         assert clean_summary("No incidents are reported. No units are noted.") == "No incidents are reported."
+
+    def test_drops_sentences_about_drafts_or_garbled_audio(self):
+        text = (
+            "Medic 21 responds to 101 Ganyard Farmway. "
+            "A nude person is mentioned, though this is not confirmed across the drafts. "
+            "The transmission includes garbled segments."
+        )
+        assert clean_summary(text) == "Medic 21 responds to 101 Ganyard Farmway."
 
     def test_none_becomes_empty(self):
         assert clean_summary(None) == ""

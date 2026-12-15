@@ -31,6 +31,7 @@ services:
       - LLM_MODEL=${LLM_MODEL:-nanbeige-4.2-3b}
       - LLM_API_KEY=${LLM_API_KEY:-}
       - LLM_DISABLE_THINKING=${LLM_DISABLE_THINKING:-true}
+      - SUMMARY_DRAFTS=${SUMMARY_DRAFTS:-1}
     restart: unless-stopped
     # GPU support - remove if running on CPU-only systems
     deploy:
