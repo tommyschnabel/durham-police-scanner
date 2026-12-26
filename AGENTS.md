@@ -212,7 +212,7 @@ To disable GPU reservations in docker-compose.yml, comment out the `deploy` sect
 - Uses `faster-whisper` for local inference
 - VAD filtering enabled by default
 - Beam size: 5 for quality vs speed balance
-- Models cached at `/root/.cache/whisper` (Docker) or user cache
+- Models cached at `/home/ubuntu/.cache/whisper` (Docker) or user cache
 
 ### WebSocket
 - Broadcasts JSON messages to all clients

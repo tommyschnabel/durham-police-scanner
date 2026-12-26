@@ -8,7 +8,7 @@ services:
       # Persist transcripts outside container
       - ./transcripts:/app/transcripts
       # Cache Whisper models
-      - whisper-cache:/root/.cache/whisper
+      - whisper-cache:/home/ubuntu/.cache/whisper
     environment:
       # All settings have sensible defaults and can be overridden via env vars
       - STREAM_URL=${STREAM_URL:-https://stream.durhampolicescanner.com/}

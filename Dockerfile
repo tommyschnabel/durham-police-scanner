@@ -43,7 +43,13 @@ COPY *.py ./
 COPY templates/ ./templates/
 
 # Create directory for transcripts
-RUN mkdir -p /app/transcripts
+RUN mkdir -p /app/transcripts /home/ubuntu/.cache \
+    && chown ubuntu:ubuntu /app/transcripts /home/ubuntu/.cache
+
+# Run as the base image's unprivileged `ubuntu` user (uid 1000). Models are
+# cached under its home, so mount the cache at /home/ubuntu/.cache.
+USER ubuntu
+ENV HOME=/home/ubuntu
 
 # Expose port
 EXPOSE 8000
